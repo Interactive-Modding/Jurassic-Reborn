@@ -12,16 +12,37 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.storage.loot.functions.LootItemFunctions;
 import net.vit.jurassicreborn.common.items.genetics.StorageDiscModelData;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.nio.file.FileSystem;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class ContentResourcesTest {
-    private static final Path RESOURCES = Path.of("src/main/resources");
+    private static FileSystem releaseArchive;
+    private static Path resources;
+
+    @BeforeAll
+    static void openResources() throws IOException {
+        String releaseJar = System.getProperty("jurassic.releaseJar");
+        if (releaseJar == null) {
+            resources = Path.of(System.getProperty("jurassic.resourceRoot", "src/main/resources"));
+        } else {
+            releaseArchive = FileSystems.newFileSystem(Path.of(releaseJar));
+            resources = releaseArchive.getPath("/");
+        }
+    }
+
+    @AfterAll
+    static void closeResources() throws IOException {
+        if (releaseArchive != null) releaseArchive.close();
+    }
 
     private static JsonObject readJson(Path path) throws IOException {
         try (var reader = Files.newBufferedReader(path)) {
@@ -36,16 +57,36 @@ class ContentResourcesTest {
             String category = entry.getIntKey() >= 1000 ? "plants" : "dinosaurs";
             assertEquals("jurassicreborn", location.getNamespace());
             assertTrue(location.getPath().startsWith("item/storage_disc/" + category + "/"), location::toString);
-            Path model = RESOURCES.resolve("assets/jurassicreborn/models/" + location.getPath() + ".json");
+            Path model = resources.resolve("assets/jurassicreborn/models/" + location.getPath() + ".json");
             assertTrue(Files.isRegularFile(model), model::toString);
             var textures = readJson(model).getAsJsonObject("textures");
             for (var texture : textures.entrySet()) {
                 var id = ResourceLocation.parse(texture.getValue().getAsString());
                 String namespace = id.getNamespace();
                 if (namespace.equals("jurassicreborn")) {
-                    Path image = RESOURCES.resolve("assets/" + namespace + "/textures/" + id.getPath() + ".png");
+                    Path image = resources.resolve("assets/" + namespace + "/textures/" + id.getPath() + ".png");
                     assertTrue(Files.isRegularFile(image), image::toString);
                 }
+            }
+        }
+    }
+
+    @Test
+    void paintingTagsResolveToPlaceableBlueprintsAndArtwork() throws IOException {
+        for (String tagPath : new String[] {
+                "data/jurassicreborn/tags/painting_variant/blueprint_variants.json",
+                "data/minecraft/tags/painting_variant/placeable.json"}) {
+            for (var value : readJson(resources.resolve(tagPath)).getAsJsonArray("values")) {
+                var id = ResourceLocation.parse(value.getAsString());
+                if (!id.getNamespace().equals("jurassicreborn")) continue;
+                Path variant = resources.resolve("data/jurassicreborn/painting_variant/" + id.getPath() + ".json");
+                assertTrue(Files.isRegularFile(variant), variant::toString);
+                var painting = readJson(variant);
+                assertTrue(painting.get("width").getAsInt() >= 1 && painting.get("width").getAsInt() <= 16);
+                assertTrue(painting.get("height").getAsInt() >= 1 && painting.get("height").getAsInt() <= 16);
+                var asset = ResourceLocation.parse(painting.get("asset_id").getAsString());
+                Path artwork = resources.resolve("assets/" + asset.getNamespace() + "/textures/painting/" + asset.getPath() + ".png");
+                assertTrue(Files.isRegularFile(artwork), artwork::toString);
             }
         }
     }
@@ -64,7 +105,7 @@ class ContentResourcesTest {
     void cryonicsLootUsesDecodableDnaStorageData() throws Exception {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
-        var table = readJson(RESOURCES.resolve("data/jurassicreborn/loot_table/structure/visitor_centre/cryonics.json"));
+        var table = readJson(resources.resolve("data/jurassicreborn/loot_table/structure/visitor_centre/cryonics.json"));
         for (var poolElement : table.getAsJsonArray("pools")) {
             var pool = poolElement.getAsJsonObject();
             var rolls = pool.getAsJsonObject("rolls");
